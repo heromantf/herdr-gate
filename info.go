@@ -37,10 +37,13 @@ type gateInfo struct {
 const connectionsFile = "connections.json"
 
 type deviceInfo struct {
-	Key         string `json:"key"` // base64; `-revoke` takes it, or the fingerprint
+	Key         string `json:"key"` // base64; `-revoke`, `-pause` and `-resume` take it, or the fingerprint
 	Type        string `json:"type"`
 	Fingerprint string `json:"fingerprint"`
 	Note        string `json:"note"`
+	// Approved, but not let in until it is resumed. Always written, so a
+	// panel can tell a gate program that knows pausing from one that does not.
+	Paused bool `json:"paused"`
 }
 
 func printInfo(dir string, out io.Writer) error {
@@ -62,7 +65,7 @@ func printInfo(dir string, out io.Writer) error {
 	}
 	list := &deviceList{path: filepath.Join(dir, "authorized_keys")}
 	for _, d := range list.devices() {
-		info.Devices = append(info.Devices, deviceInfo{Key: keyText(d.key), Type: d.key.Type(), Fingerprint: ssh.FingerprintSHA256(d.key), Note: d.note})
+		info.Devices = append(info.Devices, deviceInfo{Key: keyText(d.key), Type: d.key.Type(), Fingerprint: ssh.FingerprintSHA256(d.key), Note: d.note, Paused: d.paused})
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")

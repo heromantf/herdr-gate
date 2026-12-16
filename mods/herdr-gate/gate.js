@@ -420,7 +420,7 @@ async function ask(args) {
 /**
  * This computer as other devices reach it: the account, its addresses
  * (Tailscale's first), its fingerprint, and the approved devices, each with
- * where it was approved from.
+ * where it was approved from and whether it is paused.
  */
 export async function gateInfo() {
   // Asked without a language, so the answer names the one the gate picks by itself.
@@ -439,6 +439,10 @@ export async function gateInfo() {
     date: /\b(\d{4}-\d{2}-\d{2})\b/.exec(d.note)?.[1] ?? "",
     // Its name in Tailscale, for a device that was approved without the question.
     name: /tailscale=(\S+)/.exec(d.note)?.[1] ?? "",
+    // Paused: still approved, but kept out for now. A gate program from before
+    // there was pausing does not say, and cannot be asked to pause either.
+    paused: d.paused === true,
+    pausable: typeof d.paused === "boolean",
   }));
   return info;
 }
@@ -450,6 +454,15 @@ export async function gateInfo() {
  */
 export async function setAutoApprove(on) {
   await ask([...languageArgs(), "-auto-approve", on ? "on" : "off"]);
+}
+
+/**
+ * Pauses a device, or lets a paused one connect again. It stays on the list
+ * either way. A running gate drops a paused device's connection within
+ * seconds, and refuses it until it is resumed.
+ */
+export async function pauseDevice(device, paused) {
+  await ask([...languageArgs(), paused ? "-pause" : "-resume", device.key]);
 }
 
 /** Takes a device off the list. A running gate drops its connection within seconds. */

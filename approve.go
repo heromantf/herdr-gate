@@ -110,8 +110,9 @@ func (a *approver) refused(key ssh.PublicKey) bool {
 func (a *approver) approve(remote string, key ssh.PublicKey, devices *deviceList) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if devices.has(key) { // approved while this connection waited its turn
-		return true
+	// Approved while this connection waited its turn, and perhaps paused since.
+	if listed, paused := devices.look(key); listed {
+		return !paused
 	}
 	fingerprint := ssh.FingerprintSHA256(key)
 	if a.closed || a.rejected[fingerprint] {

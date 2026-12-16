@@ -47,9 +47,11 @@ repository), which the mod runs.
   color). Last, a row about the gate program itself: "Program", its version at the right,
   and under them the path it lies at, dim.
 - "Approved devices (n)": rows (30 high) with a 6px dot, the device (its Tailscale name
-  when it was approved automatically, and where it connects from), online or offline, the
-  first ten characters of its fingerprint, and Revoke. Revoke asks once more in a row
-  underneath. The list scrolls past 190px.
+  when it was approved automatically, and where it connects from), online, offline or
+  paused (yellow), the first ten characters of its fingerprint, Pause (Resume on a paused
+  device) and Revoke. Revoke asks once more in a row underneath, and so does Pause on a
+  device that is connected. The title counts the paused ones too: "(3, 1 paused)". The
+  list scrolls past 190px.
 
 **The log page**, in place of the above and exactly as tall: a title row with Back and
 ✕, then the gate's own output as text, 12px, one line each (22 high), never wrapped. It
@@ -87,6 +89,9 @@ alone, 100 with a count, 150 with the sentence.
   was started with, so then a line under the title says so and offers Restart.
 - Revoke, confirmed, takes the device off the gate's list; a running gate drops its
   connection within seconds.
+- Pause keeps the device on the list but out: a running gate drops its connection within
+  seconds and refuses it until Resume. Both buttons show only when the gate program's
+  `-info` says of each device whether it is paused; an older program does not.
 - View log shows the last 200 lines and reads again every two seconds. Esc or Back
   returns; Esc on the main page closes the panel.
 - Download fetches this system's program from the newest release into the mod's `bin/`;
@@ -114,8 +119,8 @@ alone, 100 with a count, 150 with the sentence.
 - `hc run --json --bg --no-parent --name herdr-gate --cwd ~ -- <program> -listen :<port> [-lang en|zh]`,
   `hc kill --json <t>`, `hc send --json --force <t> y|n`, `hc read <t> --lines 200`.
 - The gate program: `-info` (JSON: version, language, account, addresses, Tailscale's
-  among them, fingerprint, the switch, devices, connections), `-revoke <key>`,
-  `-auto-approve on|off`. It lies in the mod's `bin/` as `herdr-gate-<os>-<arch>`
+  among them, fingerprint, the switch, devices and whether each is paused, connections),
+  `-revoke <key>`, `-pause <key>`, `-resume <key>`, `-auto-approve on|off`. It lies in the mod's `bin/` as `herdr-gate-<os>-<arch>`
   (`.exe` on Windows), built there by the repository's `build.go`, downloaded from
   `releases/latest/download/`, or put there by hand.
 - System programs, each run with `exec`: `uname -m` when the script is not told the
@@ -182,6 +187,8 @@ alone, 100 with a count, 150 with the sentence.
 - A new device that connects makes the button blink "Approval needed" and a toast appear;
   Allow lets it in and it shows as online, in the panel and as "1 online" on the button.
 - Revoke, confirmed, cuts that device off within seconds and removes its row.
+- Pause, confirmed where the device is connected, cuts it off within seconds and its row
+  says paused; it cannot connect until Resume, and then needs no new approval.
 - With Auto-approve on, a device on the same Tailscale account gets in unasked and is
   listed under its Tailscale name.
 - The log page opens at its newest line and is exactly as tall as the main page.

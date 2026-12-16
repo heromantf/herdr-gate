@@ -1,13 +1,14 @@
 // The herdr-gate panel (mod.open herdr-gate): whether the gate runs, the
 // buttons that start and stop it, how other devices reach this computer, the
 // device waiting for approval if there is one, and the devices already
-// approved, each with a way to take its approval back.
+// approved, each with a way to keep it out for now and a way to take its
+// approval back.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { theme, props, closeOverlay, settings, watchFolder } from "herdr";
 import {
-  NAME, ICON, DEFAULT_PORT, tr, textFont, gateTerminal, pending, gateInfo, gateLog, revokeDevice, startGate, stopGate, answer,
+  NAME, ICON, DEFAULT_PORT, tr, textFont, gateTerminal, pending, gateInfo, gateLog, revokeDevice, pauseDevice, startGate, stopGate, answer,
   autostart, setAutostart, port, setPort, parsePort, runningPort,
   language, languageChoice, setLanguageChoice, runningLanguage, chineseFont, setAutoApprove,
   programMissing, downloadGate, downloadProgress, programInfo, shortPath, learnSystemLanguage,
@@ -36,11 +37,12 @@ function textWidth(lines) {
 
 export default class Panel {
   init(_p, cx) {
-    this.busy = null; // "start" | "stop" | "restart" | "answer" | "revoke"
+    this.busy = null; // "start" | "stop" | "restart" | "answer" | "revoke" | "pause" | "resume"
     this.error = null;
     this.info = null; // what the gate program says about this computer
     this.copied = null;
     this.revoking = null; // the device whose "really?" is showing
+    this.pausing = null; // the same for pausing a device that is connected
     this.page = "main"; // or "log"
     this.log = null; // the gate's last lines, oldest first
     this.logScroll = VirtualListScrollHandle.new();
@@ -106,7 +108,7 @@ export default class Panel {
 
   /**
    * Reads again the moment the gate's folder changes: a device approved,
-   * revoked, connected or gone. The timer in init stays as the fallback, and
+   * paused, revoked, connected or gone. The timer in init stays as the fallback, and
    * as the retry when the folder is not there yet.
    */
   watch(cx) {
@@ -323,14 +325,16 @@ export default class Panel {
     });
   }
 
-  /** One approved device: where it is, whether it is connected now, and the way to revoke it. */
+  /** One approved device: where it is, whether it is connected now or paused, and the ways to pause and to revoke it. */
   device(t, d, i, connections) {
     const live = connections.filter((c) => c.key === d.key);
     // Connected: where it connects from now. Otherwise: where it was approved from.
     const where = live[0]?.from || d.from || d.note || d.type;
     // One that was approved without the question goes by its name in Tailscale.
     const what = d.name ? `${d.name} · ${where}` : where;
-    const state = !live.length ? tr("offline", "离线") : live.length > 1 ? tr(`online · ${live.length} connections`, `在线 · ${live.length} 个连接`) : tr("online", "在线");
+    // Paused comes first: a running gate takes a few seconds to drop the connection it still has.
+    const state = d.paused ? tr("paused", "已暂停") : !live.length ? tr("offline", "离线") : live.length > 1 ? tr(`online · ${live.length} connections`, `在线 · ${live.length} 个连接`) : tr("online", "在线");
+    const color = d.paused ? t.ansi3 : live.length ? t.ansi2 : t.dim;
     const row = h_flex()
       .id(`hg-device-${i}`)
       .h(30)
@@ -339,24 +343,43 @@ export default class Panel {
       .items_center()
       .rounded(7)
       .hover((s) => s.bg(t.hover))
-      .child(div().w(6).h(6).flex_none().rounded(3).bg(live.length ? t.ansi2 : t.dim))
-      .child(div().flex_none().text_size(13).text_color(t.foreground).child(what))
-      .child(div().flex_none().text_size(12).text_color(live.length ? t.ansi2 : t.dim).child(state))
+      .child(div().w(6).h(6).flex_none().rounded(3).bg(color))
+      .child(div().flex_none().text_size(13).text_color(d.paused ? t.muted : t.foreground).child(what))
+      .child(div().flex_none().text_size(12).text_color(color).child(state))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(d.fingerprint.replace(/^SHA256:/, "").slice(0, 10)));
-    if (this.revoking !== d.key) return row.child(this.link(t, `hg-revoke-${i}`, tr("Revoke", "撤销"), (_e, cx) => { this.revoking = d.key; cx.notify(); }));
-    // Asked twice: it cuts off a device that may be in use right now.
-    return v_flex()
-      .child(row)
-      .child(
-        h_flex()
-          .px(8)
-          .pb(6)
-          .gap(8)
-          .items_center()
-          .child(div().flex_1().min_w(0).text_size(12).line_height("18px").text_color(t.muted).child(tr("It is disconnected, and has to be approved again to reconnect.", "撤销后它会断开，再连需重新批准。")))
-          .child(this.link(t, `hg-revoke-yes-${i}`, tr("Revoke", "撤销"), (_e, cx) => { this.revoking = null; this.act(cx, "revoke", () => revokeDevice(d)); }, t.blocked))
-          .child(this.link(t, `hg-revoke-no-${i}`, tr("Cancel", "取消"), (_e, cx) => { this.revoking = null; cx.notify(); })),
+    // Asked twice, in a row underneath: it cuts off a device that may be in use right now.
+    const really = (id, about, label, yes) =>
+      v_flex()
+        .child(row)
+        .child(
+          h_flex()
+            .px(8)
+            .pb(6)
+            .gap(8)
+            .items_center()
+            .child(div().flex_1().min_w(0).text_size(12).line_height("18px").text_color(t.muted).child(about))
+            .child(this.link(t, `hg-${id}-yes-${i}`, label, (_e, cx) => { this.revoking = this.pausing = null; yes(cx); }, t.blocked))
+            .child(this.link(t, `hg-${id}-no-${i}`, tr("Cancel", "取消"), (_e, cx) => { this.revoking = this.pausing = null; cx.notify(); })),
+        );
+    if (this.revoking === d.key) return really("revoke", tr("It is disconnected, and has to be approved again to reconnect.", "撤销后它会断开，再连需重新批准。"), tr("Revoke", "撤销"), (cx) => this.act(cx, "revoke", () => revokeDevice(d)));
+    if (this.pausing === d.key) return really("pause", tr("It is connected now. Pausing cuts it off until you resume it.", "它现在连着。暂停会断开它，恢复之前不能再连。"), tr("Pause", "暂停"), (cx) => this.act(cx, "pause", () => pauseDevice(d, true)));
+    const buttons = [];
+    // A gate program from before there was pausing cannot be asked to: no button then.
+    if (d.pausable && d.paused) buttons.push(this.link(t, `hg-resume-${i}`, tr("Resume", "恢复"), (_e, cx) => this.act(cx, "resume", () => pauseDevice(d, false))));
+    if (d.pausable && !d.paused) {
+      buttons.push(
+        this.link(t, `hg-pause-${i}`, tr("Pause", "暂停"), (_e, cx) => {
+          // Asked first only where it cuts something off. A device that is not
+          // connected is paused at once: it is resumed as easily.
+          if (!live.length) return this.act(cx, "pause", () => pauseDevice(d, true));
+          this.pausing = d.key;
+          this.revoking = null;
+          cx.notify();
+        }),
       );
+    }
+    buttons.push(this.link(t, `hg-revoke-${i}`, tr("Revoke", "撤销"), (_e, cx) => { this.revoking = d.key; this.pausing = null; cx.notify(); }));
+    return row.children(buttons);
   }
 
   /** The gate's own window as text, in the order it was written: newest at the bottom. */
@@ -517,11 +540,12 @@ export default class Panel {
     const online = new Set(connections.map((c) => c.key)).size;
     const state = !gate ? tr("Not running", "未运行") : waiting ? tr("A device is waiting for approval", "有设备等待批准") : online ? tr(`Running · ${online} ${online === 1 ? "device" : "devices"} online`, `运行中 · ${online} 台设备在线`) : tr("Running", "运行中");
     const dot = !gate ? t.dim : waiting ? t.blocked : t.ansi2;
-    const working = { start: tr("Starting…", "正在启动…"), stop: tr("Stopping…", "正在停止…"), restart: tr("Restarting…", "正在重新启动…"), answer: tr("Answering…", "正在回答…"), revoke: tr("Revoking…", "正在撤销…"), save: tr("Saving…", "正在保存…") }[this.busy];
+    const working = { start: tr("Starting…", "正在启动…"), stop: tr("Stopping…", "正在停止…"), restart: tr("Restarting…", "正在重新启动…"), answer: tr("Answering…", "正在回答…"), revoke: tr("Revoking…", "正在撤销…"), pause: tr("Pausing…", "正在暂停…"), resume: tr("Resuming…", "正在恢复…"), save: tr("Saving…", "正在保存…") }[this.busy];
     const auto = this.info?.autoApprove === true;
     // Without Tailscale on this computer the switch has nothing to go by.
     const noTailscale = Boolean(this.info) && !this.info.tailscale.length;
     const devices = this.info?.devices ?? [];
+    const paused = devices.filter((d) => d.paused).length;
     const badPort = parsePort(this.typedPort) === null;
     const restart = (_e, cx) =>
       this.act(cx, "restart", async (cx) => {
@@ -606,7 +630,7 @@ export default class Panel {
       )
       .child(this.setting(t, tr("Language", "语言"), behind ? tr("The log and approval questions follow after a restart", "日志和批准提示重新启动后切换") : "", languageBox))
       .child(this.programRow(t))
-      .child(this.heading(t, tr(`Approved devices (${devices.length})`, `已批准的设备（${devices.length}）`)))
+      .child(this.heading(t, paused ? tr(`Approved devices (${devices.length}, ${paused} paused)`, `已批准的设备（${devices.length}，${paused} 台已暂停）`) : tr(`Approved devices (${devices.length})`, `已批准的设备（${devices.length}）`)))
       .child(
         div()
           .relative()

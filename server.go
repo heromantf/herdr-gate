@@ -23,7 +23,7 @@ import (
 const loginTimeout = 90 * time.Second
 
 // How often logged-in devices are checked against the list, so a device
-// taken off it loses the connection it already has.
+// taken off it, or paused, loses the connection it already has.
 const defaultRevokeEvery = 3 * time.Second
 
 type gate struct {
@@ -154,14 +154,25 @@ func (g *gate) config(hostKey ssh.Signer) *ssh.ServerConfig {
 				return nil, errors.New("not this machine's account")
 			}
 			// With the switch on, a key nobody can be asked about may still
-			// turn out to be one of the person's own devices (below).
-			if !g.devices.has(key) && g.approver.refused(key) && !autoApproveOn(g.dir) {
+			// turn out to be one of the person's own devices (below). A paused
+			// device goes on too: it is told no once it has proved its key.
+			if listed, _ := g.devices.look(key); !listed && g.approver.refused(key) && !autoApproveOn(g.dir) {
 				return nil, errors.New("device not approved")
 			}
 			return &ssh.Permissions{Extensions: map[string]string{"fingerprint": ssh.FingerprintSHA256(key), "key": keyText(key)}}, nil
 		},
 		VerifiedPublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.Permissions, _ string) (*ssh.Permissions, error) {
-			if g.devices.has(key) || g.approvedAsOwn(conn, key) || g.approver.approve(conn.RemoteAddr().String(), key, g.devices) {
+			// A paused device is refused before anything that lets a device
+			// in: nobody is asked about it, and Tailscale does not vouch for it.
+			listed, paused := g.devices.look(key)
+			if paused {
+				g.logf(T("%s: its device is paused, refused (fingerprint %s)", "%s 的设备已暂停，拒绝连接（指纹 %s）"), conn.RemoteAddr(), ssh.FingerprintSHA256(key))
+				return nil, errors.New("device paused")
+			}
+			if listed {
+				return perms, nil
+			}
+			if g.approvedAsOwn(conn, key) || g.approver.approve(conn.RemoteAddr().String(), key, g.devices) {
 				return perms, nil
 			}
 			return nil, errors.New("device not approved")
@@ -191,8 +202,8 @@ func (g *gate) approvedAsOwn(conn ssh.ConnMetadata, key ssh.PublicKey) bool {
 	// One at a time: a device that opens two connections is listed once.
 	g.ownMu.Lock()
 	defer g.ownMu.Unlock()
-	if g.devices.has(key) {
-		return true
+	if listed, paused := g.devices.look(key); listed {
+		return !paused
 	}
 	note := fmt.Sprintf("herdr-gate %s from=%s tailscale=%s", time.Now().Format("2006-01-02"), remote, plainName(name))
 	if err := g.devices.add(key, note); err != nil {
@@ -292,7 +303,8 @@ func (g *gate) connection(c net.Conn, cfg *ssh.ServerConfig) {
 }
 
 // dropRevoked closes the connections of devices that are no longer on the
-// list: revoking a device ends what it is doing, not only its next login.
+// list, or are paused there: revoking or pausing a device ends what it is
+// doing, not only its next login.
 func (g *gate) dropRevoked(stopped <-chan struct{}) {
 	every := g.revokeEvery
 	if every <= 0 {
@@ -315,15 +327,22 @@ func (g *gate) dropRevoked(stopped <-chan struct{}) {
 		if len(live) == 0 {
 			continue
 		}
-		approved := map[string]bool{}
+		listed, paused := map[string]bool{}, map[string]bool{}
 		for _, d := range g.devices.devices() {
-			approved[keyText(d.key)] = true
+			text := keyText(d.key)
+			listed[text] = true
+			paused[text] = paused[text] || d.paused
 		}
 		for conn, key := range live {
-			if !approved[key] {
+			switch {
+			case paused[key]:
+				g.logf(T("%s: its device was paused, connection closed", "%s 的设备已被暂停，断开它的连接"), conn.RemoteAddr())
+			case !listed[key]:
 				g.logf(T("%s: its device was revoked, connection closed", "%s 的设备已被撤销，断开它的连接"), conn.RemoteAddr())
-				_ = conn.Close()
+			default:
+				continue
 			}
+			_ = conn.Close()
 		}
 	}
 }

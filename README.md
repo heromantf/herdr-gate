@@ -117,7 +117,7 @@ The panel shows:
 - a switch to approve your own Tailscale devices without asking;
 - the language;
 - the gate program in use: its version and where it lies;
-- the approved devices, whether each is connected now, and Revoke;
+- the approved devices, whether each is connected now or paused, with Pause and Revoke;
 - the gate's log, read-only.
 
 The status-bar button is green while the gate runs, shows how many devices are connected,
@@ -169,6 +169,8 @@ In `~/.config/herdr-gate/` (change it with `-dir` or `HERDR_GATE_HOME`):
 
 - `authorized_keys`: the approved devices, one per line. Deleting a line revokes that
   device: it can no longer log in, and a connection it has is closed within seconds.
+  A line that begins with the word `paused` is a paused device. `-pause` and `-resume`
+  write the word and take it away, and so can you.
 - `host_key`: the key behind this machine's fingerprint. Delete it and the next start
   makes a new one; every client then has to accept the new fingerprint.
 - `connections.json`: who is connected now, rewritten by a running gate each time a
@@ -176,14 +178,22 @@ In `~/.config/herdr-gate/` (change it with `-dir` or `HERDR_GATE_HOME`):
 - `auto_approve_tailscale`: there while your own Tailscale devices are approved without
   asking. Deleting it switches that off.
 
-## Ask and revoke
+## Ask, pause and revoke
 
 ```sh
 herdr-gate -info                 # account, addresses, fingerprint, devices, connections (JSON)
-herdr-gate -revoke SHA256:...    # revoke a device, by its fingerprint or its key from -info
+herdr-gate -pause SHA256:...     # keep a device out for now, by its fingerprint or its key from -info
+herdr-gate -resume SHA256:...    # let a paused device connect again
+herdr-gate -revoke SHA256:...    # revoke a device
 ```
 
-Neither needs herdr-gate to be running. The mod's panel uses both.
+None of them needs herdr-gate to be running. The mod's panel uses them all.
+
+A paused device stays on the list, but cannot log in. A connection it has is closed
+within seconds. Until you resume it, it is refused without the question, also where your
+own Tailscale devices are approved without asking; to the device it looks like any
+refused key. It stays paused across restarts: nothing resumes it but you. Resumed, it
+connects as before, without a new approval.
 
 ## Build and test
 

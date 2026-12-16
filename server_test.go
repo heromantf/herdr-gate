@@ -563,6 +563,174 @@ func TestRevokedDeviceLosesItsConnection(t *testing.T) {
 	}
 }
 
+func TestPausedDeviceIsCutOffAndRefusedUntilResumed(t *testing.T) {
+	tg := startGate(t)
+	key := newDeviceKey(t)
+	fingerprint := ssh.FingerprintSHA256(key.PublicKey())
+	if err := tg.devices.add(key.PublicKey(), "phone"); err != nil {
+		t.Fatal(err)
+	}
+	client, err := tg.dial(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	gone := make(chan error, 1)
+	go func() { gone <- client.Wait() }()
+
+	if found, changed, err := tg.devices.setPaused(fingerprint, true); err != nil || found != 1 || changed != 1 {
+		t.Fatalf("pausing: found %d, changed %d, %v", found, changed, err)
+	}
+	select {
+	case <-gone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a paused device kept the connection it had")
+	}
+	tg.waitFor(t, "its device was paused, connection closed", 2*time.Second)
+	if strings.Contains(tg.out.String(), "revoked") {
+		t.Fatalf("the log calls a paused device revoked:\n%s", tg.out.String())
+	}
+
+	// Somebody is there to answer, and still nobody is asked.
+	if again, err := tg.dial(key); err == nil {
+		again.Close()
+		t.Fatal("a paused device logged in")
+	}
+	tg.waitFor(t, "its device is paused, refused (fingerprint "+fingerprint+")", 2*time.Second)
+	if tg.questions() != 0 {
+		t.Fatalf("a paused device was asked about:\n%s", tg.out.String())
+	}
+
+	if found, changed, err := tg.devices.setPaused(fingerprint, false); err != nil || found != 1 || changed != 1 {
+		t.Fatalf("resuming: found %d, changed %d, %v", found, changed, err)
+	}
+	back, err := tg.dial(key)
+	if err != nil {
+		t.Fatalf("a resumed device was not let in: %v\n%s", err, tg.out.String())
+	}
+	back.Close()
+	if tg.questions() != 0 || tg.devices.count() != 1 {
+		t.Fatalf("%d questions, %d devices on the list; want 0 and 1", tg.questions(), tg.devices.count())
+	}
+}
+
+func TestPausedDeviceIsRefusedEvenWithNobodyToAsk(t *testing.T) {
+	tg := startGate(t)
+	key := newDeviceKey(t)
+	if err := tg.devices.add(key.PublicKey(), "phone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := tg.devices.setPaused(keyText(key.PublicKey()), true); err != nil {
+		t.Fatal(err)
+	}
+	close(tg.answers)
+	if client, err := tg.dial(key); err == nil {
+		client.Close()
+		t.Fatal("a paused device logged in")
+	}
+	// It is told no as a paused device, having proved its key, not as an unknown one.
+	tg.waitFor(t, "its device is paused, refused", 2*time.Second)
+}
+
+func TestPauseMarksTheLineAndResumeRestoresIt(t *testing.T) {
+	list := &deviceList{path: filepath.Join(t.TempDir(), "authorized_keys")}
+	phone, laptop, desk, stranger := newDeviceKey(t).PublicKey(), newDeviceKey(t).PublicKey(), newDeviceKey(t).PublicKey(), newDeviceKey(t).PublicKey()
+	if err := os.WriteFile(list.path, []byte("# my devices\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := list.add(phone, "herdr-gate 2026-12-01 from=100.1.2.3 tailscale=my-phone"); err != nil {
+		t.Fatal(err)
+	}
+	if err := list.add(laptop, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	// A line someone wrote by hand, with an option of its own.
+	byHand := `from="10.0.0.1" ` + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(desk))) + " desk"
+	before, _ := os.ReadFile(list.path)
+	before = append(before, []byte(byHand+"\n")...)
+	if err := os.WriteFile(list.path, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines := func() []string {
+		text, _ := os.ReadFile(list.path)
+		return strings.Split(strings.TrimSuffix(string(text), "\n"), "\n")
+	}
+	was := lines()
+
+	if found, changed, err := list.setPaused(ssh.FingerprintSHA256(stranger), true); err != nil || found != 0 || changed != 0 {
+		t.Fatalf("pausing a device that is not there: %d, %d, %v", found, changed, err)
+	}
+	if found, changed, err := list.setPaused(ssh.FingerprintSHA256(phone), true); err != nil || found != 1 || changed != 1 {
+		t.Fatalf("by fingerprint: %d, %d, %v", found, changed, err)
+	}
+	if listed, paused := list.look(phone); !listed || !paused || list.has(phone) {
+		t.Fatalf("the paused device: listed=%v paused=%v has=%v", listed, paused, list.has(phone))
+	}
+	if !list.has(laptop) || !list.has(desk) || list.count() != 3 {
+		t.Fatalf("pausing one device touched another: laptop=%v desk=%v count=%d", list.has(laptop), list.has(desk), list.count())
+	}
+	if now := lines(); len(now) != 4 || now[0] != was[0] || now[1] != "paused "+was[1] || now[2] != was[2] || now[3] != was[3] {
+		t.Fatalf("the list after pausing the phone:\n%s", strings.Join(now, "\n"))
+	}
+	if found, changed, err := list.setPaused(ssh.FingerprintSHA256(phone), true); err != nil || found != 1 || changed != 0 {
+		t.Fatalf("pausing it twice: %d, %d, %v", found, changed, err)
+	}
+	if found, changed, err := list.setPaused(desk.Type()+" "+keyText(desk), true); err != nil || found != 1 || changed != 1 {
+		t.Fatalf("by key: %d, %d, %v", found, changed, err)
+	}
+	if now := lines(); now[3] != "paused,"+byHand || list.has(desk) {
+		t.Fatalf("a line with an option of its own, paused: %q", now[3])
+	}
+
+	for _, key := range []ssh.PublicKey{phone, desk} {
+		if found, changed, err := list.setPaused(keyText(key), false); err != nil || found != 1 || changed != 1 {
+			t.Fatalf("resuming: %d, %d, %v", found, changed, err)
+		}
+	}
+	if found, changed, err := list.setPaused(keyText(laptop), false); err != nil || found != 1 || changed != 0 {
+		t.Fatalf("resuming a device that was not paused: %d, %d, %v", found, changed, err)
+	}
+	if now := lines(); strings.Join(now, "\n") != strings.Join(was, "\n") {
+		t.Fatalf("resumed, the list is not what it was:\n%s\nwas:\n%s", strings.Join(now, "\n"), strings.Join(was, "\n"))
+	}
+	if !list.has(phone) || !list.has(desk) {
+		t.Fatal("a resumed device is not let in")
+	}
+
+	// A paused device is revoked like any other.
+	if _, _, err := list.setPaused(keyText(phone), true); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := list.remove(ssh.FingerprintSHA256(phone)); err != nil || removed != 1 {
+		t.Fatalf("revoking a paused device: %d, %v", removed, err)
+	}
+	if listed, _ := list.look(phone); listed || list.count() != 2 {
+		t.Fatalf("after revoking it: listed=%v count=%d", listed, list.count())
+	}
+}
+
+// Paused wins: a second line for the same key does not let the device in.
+func TestKeyListedTwiceIsPausedWhenOneLineIs(t *testing.T) {
+	list := &deviceList{path: filepath.Join(t.TempDir(), "authorized_keys")}
+	phone := newDeviceKey(t).PublicKey()
+	if err := list.add(phone, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := list.setPaused(keyText(phone), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := list.add(phone, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if listed, paused := list.look(phone); !listed || !paused || list.has(phone) {
+		t.Fatalf("listed=%v paused=%v has=%v", listed, paused, list.has(phone))
+	}
+	// Resuming it leaves no line paused.
+	if found, changed, err := list.setPaused(keyText(phone), false); err != nil || found != 2 || changed != 1 || !list.has(phone) {
+		t.Fatalf("resuming: %d, %d, %v, has=%v", found, changed, err, list.has(phone))
+	}
+}
+
 func TestRemoveTakesOneDeviceAndLeavesTheRest(t *testing.T) {
 	list := &deviceList{path: filepath.Join(t.TempDir(), "authorized_keys")}
 	phone, laptop, stranger := newDeviceKey(t).PublicKey(), newDeviceKey(t).PublicKey(), newDeviceKey(t).PublicKey()
@@ -630,7 +798,21 @@ func TestInfoDescribesTheGateWithoutChangingIt(t *testing.T) {
 	if d := after.Devices[0]; d.Key != keyText(phone) || d.Fingerprint != ssh.FingerprintSHA256(phone) || !strings.Contains(d.Note, "from=100.1.2.3:5") {
 		t.Fatalf("%+v", d)
 	}
-	// What info names is what remove takes.
+	// Whether it is paused is said either way: a panel goes by the word being there.
+	var raw bytes.Buffer
+	if err := printInfo(dir, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if after.Devices[0].Paused || !strings.Contains(raw.String(), `"paused": false`) {
+		t.Fatalf("a device nobody paused: %s", raw.String())
+	}
+	// What info names is what pausing and remove take.
+	if found, changed, err := list.setPaused(after.Devices[0].Key, true); err != nil || found != 1 || changed != 1 {
+		t.Fatalf("paused %d of %d, %v", changed, found, err)
+	}
+	if paused := read(); len(paused.Devices) != 1 || !paused.Devices[0].Paused || !strings.Contains(paused.Devices[0].Note, "from=100.1.2.3:5") {
+		t.Fatalf("a paused device: %+v", paused.Devices)
+	}
 	if removed, err := list.remove(after.Devices[0].Key); err != nil || removed != 1 {
 		t.Fatalf("removed %d, %v", removed, err)
 	}

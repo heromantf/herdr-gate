@@ -142,6 +142,35 @@ func TestNoFromThePersonStandsAgainstTheSwitch(t *testing.T) {
 	}
 }
 
+// Pausing is the person's word about a device, like a no: the switch does not
+// let it back in, and does not list it a second time.
+func TestPausedDeviceIsNotLetBackInByTheSwitch(t *testing.T) {
+	tg := startGate(t)
+	says := &tailscaleSays{name: "my-phone", own: true}
+	tg.gate.ownDevice = says.answer
+	switchOn(t, tg)
+	key := newDeviceKey(t)
+
+	client, err := tg.dial(key) // let in as the person's own, and listed
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	if _, changed, err := tg.devices.setPaused(keyText(key.PublicKey()), true); err != nil || changed != 1 {
+		t.Fatalf("paused %d, %v", changed, err)
+	}
+	if again, err := tg.dial(key); err == nil {
+		again.Close()
+		t.Fatal("the switch let a paused device in")
+	}
+	if says.times() != 1 || tg.questions() != 0 || tg.devices.count() != 1 {
+		t.Fatalf("Tailscale asked %d times, %d questions, %d devices listed; want 1, 0 and 1", says.times(), tg.questions(), tg.devices.count())
+	}
+	if devices := tg.devices.devices(); !devices[0].paused || !strings.Contains(devices[0].note, "tailscale=my-phone") {
+		t.Fatalf("the device list after it: %+v", devices[0])
+	}
+}
+
 func TestOwnDeviceIsLetInEvenWithNobodyToAsk(t *testing.T) {
 	tg := startGate(t)
 	says := &tailscaleSays{own: false}
