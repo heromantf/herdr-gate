@@ -52,6 +52,9 @@ repository), which the mod runs.
   device) and Revoke. Revoke asks once more in a row underneath, and so does Pause on a
   device that is connected. The title counts the paused ones too: "(3, 1 paused)". The
   list scrolls past 190px.
+- Herdr makes a dialog no taller than the window. Where that is less than the page needs,
+  everything under the title row scrolls as one and the title row stays; the bar lies in
+  the right margin and is drawn only then.
 
 **The log page**, in place of the above and exactly as tall: a title row with Back and
 ✕, then the gate's own output as text, 12px, one line each (22 high), never wrapped. It

@@ -582,27 +582,17 @@ export default class Panel {
       .when(behind, (el) => el.child(this.link(t, "hg-restart-language", tr("Restart", "重新启动"), restart, t.accent)))
       .child(this.choice(t, "hg-language", [["auto", tr("System", "跟随系统")], ["en", "English"], ["zh", "中文", chineseFont()]], languageChoice(), (choice) => setLanguageChoice(choice)));
 
-    return v_flex()
-      .id("herdr-gate-panel")
-      .track_focus(this.handle)
-      .on_key_down((e, cx) => { if (e.key === "escape") { this.close(); cx.stop_propagation(); } })
-      // Remembered for the log page, which takes the same height. The size
-      // comes back with the person's zoom applied; heights are given without it.
-      .on_size_change((size) => { this.mainHeight = size.height / (Number(settings()?.zoom) || 1); })
-      .w_full()
+    // Herdr makes a dialog no taller than the window lets it be. Where that is
+    // less than the page needs (a small window, a large zoom), everything
+    // under the title scrolls as one, so the devices at the bottom stay in
+    // reach. The sides are padded inside, which leaves the margin to the bar.
+    const page = v_flex()
+      .id("hg-page")
       .min_h(0)
-      .p(18)
-      .bg(t.popover)
-      .text_color(t.foreground)
-      .when(Boolean(font), (el) => el.font_family(font))
-      .child(
-        h_flex()
-          .gap(4)
-          .items_center()
-          .child(svg(ICON).size(16).text_color(t.muted))
-          .child(div().pl(4).flex_1().text_size(15).font_weight(600).child(NAME))
-          .child(this.closeButton(t)),
-      )
+      .px(18)
+      .overflow_y_scrollbar()
+      // Always, so that a page cut short shows there is more below; nothing is drawn while all of it fits.
+      .mode("always")
       .child(div().pt(6).text_size(13).line_height("20px").text_color(t.muted).child(tr("Lets your other devices reach this computer over SSH.", "让其他设备通过 SSH 连到这台电脑。")))
       .child(
         h_flex()
@@ -647,5 +637,30 @@ export default class Panel {
           )
           .child(Scrollbar.vertical("hg-devices").absolute().inset_0()),
       );
+
+    return v_flex()
+      .id("herdr-gate-panel")
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { this.close(); cx.stop_propagation(); } })
+      // Remembered for the log page, which takes the same height. The size
+      // comes back with the person's zoom applied; heights are given without it.
+      .on_size_change((size) => { this.mainHeight = size.height / (Number(settings()?.zoom) || 1); })
+      .w_full()
+      .min_h(0)
+      .py(18)
+      .bg(t.popover)
+      .text_color(t.foreground)
+      .when(Boolean(font), (el) => el.font_family(font))
+      .child(
+        h_flex()
+          .flex_none()
+          .px(18)
+          .gap(4)
+          .items_center()
+          .child(svg(ICON).size(16).text_color(t.muted))
+          .child(div().pl(4).flex_1().text_size(15).font_weight(600).child(NAME))
+          .child(this.closeButton(t)),
+      )
+      .child(page);
   }
 }
