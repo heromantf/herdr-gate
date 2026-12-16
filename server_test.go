@@ -50,6 +50,12 @@ type testGate struct {
 // the person would type goes into answers.
 func startGate(t *testing.T) *testGate {
 	t.Helper()
+	return startGateWith(t, nil)
+}
+
+// startGateWith is startGate for a gate that set changes before it serves.
+func startGateWith(t *testing.T, set func(*gate)) *testGate {
+	t.Helper()
 	dir := t.TempDir()
 	hostKey, err := loadOrCreateHostKey(filepath.Join(dir, "host_key"))
 	if err != nil {
@@ -80,6 +86,9 @@ func startGate(t *testing.T) *testGate {
 		ownDevice: func(string, string) (string, bool) { return "", false },
 	}
 	tg.gate = g
+	if set != nil {
+		set(g)
+	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -612,6 +621,61 @@ func TestPausedDeviceIsCutOffAndRefusedUntilResumed(t *testing.T) {
 	if tg.questions() != 0 || tg.devices.count() != 1 {
 		t.Fatalf("%d questions, %d devices on the list; want 0 and 1", tg.questions(), tg.devices.count())
 	}
+}
+
+// The regular check is an hour off here: what cuts the device off is the
+// list's file having changed.
+func TestChangedListCutsADeviceOffWithoutWaitingForTheRegularCheck(t *testing.T) {
+	tg := startGateWith(t, func(g *gate) { g.revokeEvery = time.Hour })
+	cutOff := func(name string, change func(fingerprint string) error) {
+		t.Helper()
+		key := newDeviceKey(t)
+		if err := tg.devices.add(key.PublicKey(), name); err != nil {
+			t.Fatal(err)
+		}
+		client, err := tg.dial(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		gone := make(chan error, 1)
+		go func() { gone <- client.Wait() }()
+		// Long enough for the gate to have looked at the list with this device on it.
+		time.Sleep(3 * listChangeEvery)
+		select {
+		case <-gone:
+			t.Fatalf("%s: cut off before anything changed:\n%s", name, tg.out.String())
+		default:
+		}
+		started := time.Now()
+		if err := change(ssh.FingerprintSHA256(key.PublicKey())); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-gone:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: still connected 2 s after the list changed", name)
+		}
+		t.Logf("%s: cut off %v after the list changed", name, time.Since(started).Round(time.Millisecond))
+	}
+	cutOff("paused", func(fingerprint string) error {
+		_, _, err := tg.devices.setPaused(fingerprint, true)
+		return err
+	})
+	cutOff("revoked", func(fingerprint string) error {
+		_, err := tg.devices.remove(fingerprint)
+		return err
+	})
+	// By hand: the same file, written again with the word in front.
+	cutOff("paused by hand", func(fingerprint string) error {
+		lines, devices := tg.devices.lines()
+		for i, entry := range devices {
+			if entry != nil && entry.is(fingerprint) {
+				lines[i] = "paused " + lines[i]
+			}
+		}
+		return os.WriteFile(tg.devices.path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	})
 }
 
 func TestPausedDeviceIsRefusedEvenWithNobodyToAsk(t *testing.T) {

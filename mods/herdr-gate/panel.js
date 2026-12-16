@@ -332,7 +332,7 @@ export default class Panel {
     const where = live[0]?.from || d.from || d.note || d.type;
     // One that was approved without the question goes by its name in Tailscale.
     const what = d.name ? `${d.name} · ${where}` : where;
-    // Paused comes first: a running gate takes a few seconds to drop the connection it still has.
+    // Paused comes first: a running gate takes a moment to drop the connection it still has.
     const state = d.paused ? tr("paused", "已暂停") : !live.length ? tr("offline", "离线") : live.length > 1 ? tr(`online · ${live.length} connections`, `在线 · ${live.length} 个连接`) : tr("online", "在线");
     const color = d.paused ? t.ansi3 : live.length ? t.ansi2 : t.dim;
     const row = h_flex()

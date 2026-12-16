@@ -458,14 +458,14 @@ export async function setAutoApprove(on) {
 
 /**
  * Pauses a device, or lets a paused one connect again. It stays on the list
- * either way. A running gate drops a paused device's connection within
- * seconds, and refuses it until it is resumed.
+ * either way. A running gate drops a paused device's connection at once,
+ * and refuses it until it is resumed.
  */
 export async function pauseDevice(device, paused) {
   await ask([...languageArgs(), paused ? "-pause" : "-resume", device.key]);
 }
 
-/** Takes a device off the list. A running gate drops its connection within seconds. */
+/** Takes a device off the list. A running gate drops its connection at once. */
 export async function revokeDevice(device) {
   await ask([...languageArgs(), "-revoke", device.key]);
 }

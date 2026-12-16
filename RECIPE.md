@@ -91,9 +91,9 @@ alone, 100 with a count, 150 with the sentence.
 - Language changes the panel and the button at once. A running gate keeps the language it
   was started with, so then a line under the title says so and offers Restart.
 - Revoke, confirmed, takes the device off the gate's list; a running gate drops its
-  connection within seconds.
-- Pause keeps the device on the list but out: a running gate drops its connection within
-  seconds and refuses it until Resume. Both buttons show only when the gate program's
+  connection at once.
+- Pause keeps the device on the list but out: a running gate drops its connection at once
+  and refuses it until Resume. Both buttons show only when the gate program's
   `-info` says of each device whether it is paused; an older program does not.
 - View log shows the last 200 lines and reads again every two seconds. Esc or Back
   returns; Esc on the main page closes the panel.
@@ -189,8 +189,8 @@ alone, 100 with a count, 150 with the sentence.
   panel, a tab or the window leaves a running gate running.
 - A new device that connects makes the button blink "Approval needed" and a toast appear;
   Allow lets it in and it shows as online, in the panel and as "1 online" on the button.
-- Revoke, confirmed, cuts that device off within seconds and removes its row.
-- Pause, confirmed where the device is connected, cuts it off within seconds and its row
+- Revoke, confirmed, cuts that device off at once and removes its row.
+- Pause, confirmed where the device is connected, cuts it off at once and its row
   says paused; it cannot connect until Resume, and then needs no new approval.
 - With Auto-approve on, a device on the same Tailscale account gets in unasked and is
   listed under its Tailscale name.

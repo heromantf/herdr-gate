@@ -76,7 +76,7 @@ func run(listen, dir string, info bool, revoke, pause, resume, auto string) erro
 		if removed == 0 {
 			return fmt.Errorf(T("no such device on the list: %s", "名单里没有这台设备: %s"), revoke)
 		}
-		fmt.Println(T("Revoked. A running herdr-gate closes its connections within seconds.", "已撤销。正在运行的 herdr-gate 会在几秒内断开它的连接。"))
+		fmt.Println(T("Revoked. A running herdr-gate closes its connections at once.", "已撤销。正在运行的 herdr-gate 会立即断开它的连接。"))
 		return nil
 	}
 	if pause != "" || resume != "" {
@@ -96,7 +96,7 @@ func run(listen, dir string, info bool, revoke, pause, resume, auto string) erro
 		case changed == 0:
 			fmt.Println(T("It was not paused.", "它没有被暂停。"))
 		case paused:
-			fmt.Println(T("Paused. A running herdr-gate closes its connections within seconds, and refuses it until -resume.", "已暂停。正在运行的 herdr-gate 会在几秒内断开它的连接，-resume 之前不让它连接。"))
+			fmt.Println(T("Paused. A running herdr-gate closes its connections at once, and refuses it until -resume.", "已暂停。正在运行的 herdr-gate 会立即断开它的连接，-resume 之前不让它连接。"))
 		default:
 			fmt.Println(T("Resumed. It may connect again.", "已恢复，它可以重新连接。"))
 		}

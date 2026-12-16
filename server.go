@@ -22,9 +22,14 @@ import (
 // question, so a device waiting for its yes is not cut off first.
 const loginTimeout = 90 * time.Second
 
-// How often logged-in devices are checked against the list, so a device
-// taken off it, or paused, loses the connection it already has.
+// How often logged-in devices are checked against the list whatever happens,
+// so a device taken off it, or paused, loses the connection it already has.
 const defaultRevokeEvery = 3 * time.Second
+
+// How often the list's file is looked at in between: one that changed is
+// checked against at once, so revoking or pausing a device cuts it off there
+// and then rather than seconds later.
+const listChangeEvery = 200 * time.Millisecond
 
 type gate struct {
 	devices  *deviceList
@@ -302,16 +307,30 @@ func (g *gate) connection(c net.Conn, cfg *ssh.ServerConfig) {
 	}
 }
 
+// sameList reports whether the list's file is the one seen before, untouched.
+// `-revoke` and `-pause` put a new file in its place; someone editing it by
+// hand changes at least its time.
+func sameList(seen, now os.FileInfo) bool {
+	if seen == nil || now == nil {
+		return seen == nil && now == nil
+	}
+	return os.SameFile(seen, now) && seen.Size() == now.Size() && seen.ModTime().Equal(now.ModTime())
+}
+
 // dropRevoked closes the connections of devices that are no longer on the
 // list, or are paused there: revoking or pausing a device ends what it is
-// doing, not only its next login.
+// doing, not only its next login. It does so as soon as the list's file is
+// seen to have changed, and every so often regardless, for a change that
+// left no trace on the file.
 func (g *gate) dropRevoked(stopped <-chan struct{}) {
 	every := g.revokeEvery
 	if every <= 0 {
 		every = defaultRevokeEvery
 	}
-	tick := time.NewTicker(every)
+	tick := time.NewTicker(min(every, listChangeEvery))
 	defer tick.Stop()
+	var seen os.FileInfo // the list's file at the last check
+	var checked time.Time
 	for {
 		select {
 		case <-stopped:
@@ -327,6 +346,13 @@ func (g *gate) dropRevoked(stopped <-chan struct{}) {
 		if len(live) == 0 {
 			continue
 		}
+		// Looked at before the list is read: a change that falls between the
+		// two is seen again at the next look, never missed.
+		now, _ := os.Stat(g.devices.path)
+		if sameList(seen, now) && time.Since(checked) < every {
+			continue
+		}
+		seen, checked = now, time.Now()
 		listed, paused := map[string]bool{}, map[string]bool{}
 		for _, d := range g.devices.devices() {
 			text := keyText(d.key)
